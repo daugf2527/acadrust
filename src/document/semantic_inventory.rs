@@ -188,6 +188,7 @@ impl<'a> SemanticInventoryV1<'a> {
             block_visibility_params: _,
             context_scales: _,
             recomposed_layers: _,
+            legacy_mtext: _,
             block_representations: _,
             fields: _,
             summary_info,
