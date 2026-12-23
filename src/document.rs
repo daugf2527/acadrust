@@ -1347,6 +1347,12 @@ impl PartialEq for RecompositionTrace {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LegacyMText(pub(crate) HashMap<Handle, Arc<(String, String)>>);
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceHatchLinks {
+    pub paths: Vec<Vec<Handle>>,
+    pub missing: HashSet<Handle>,
+}
+
 impl PartialEq for LegacyMText {
     fn eq(&self, _: &Self) -> bool {
         true
