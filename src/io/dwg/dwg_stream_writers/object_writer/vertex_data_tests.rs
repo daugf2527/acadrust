@@ -27,9 +27,9 @@ fn fixture(version: DxfVersion) -> (CadDocument, Handle, Handle, Handle) {
     path.vertices[0].handle = vertex;
     path.seqend_handle = Some(end);
     let owner = doc.add_entity(EntityType::Polyline2D(path)).unwrap();
-    let mut hatch = crate::entities::Hatch::solid();
+    let mut hatch = Hatch::solid();
     hatch.is_associative = true;
-    let mut path = crate::entities::BoundaryPath::new();
+    let mut path = BoundaryPath::new();
     path.boundary_handles.push(end);
     hatch.paths.push(path);
     let hatch_id = doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
