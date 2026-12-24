@@ -84,6 +84,7 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
             continue;
         };
         let block_name = insert.block_name.clone();
+        connect_promoted_hatch(document, &hatch);
         document.replace_entity_arc(handle, Arc::new(EntityType::Hatch(Box::new(hatch))));
         // The block goes once nothing else draws it.
         let key = block_name.to_ascii_uppercase();
@@ -97,6 +98,46 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
                 document.remove_entities(members);
             }
             document.block_records.remove(&block_name);
+        }
+    }
+}
+
+// A legacy INSERT did not need HATCH reactors. Its native replacement
+// does, even if a path points to a child folded into a POLYLINE on read.
+fn connect_promoted_hatch(document: &mut CadDocument, hatch: &Hatch) {
+    use crate::io::dwg::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+
+    if !hatch.is_associative {
+        return;
+    }
+    let id = hatch.common.handle;
+    for &handle in hatch.paths.iter().flat_map(|p| &p.boundary_handles) {
+        if handle.is_null() || handle == id {
+            continue;
+        }
+        if let Some(boundary) = document.get_entity_mut(handle) {
+            let common = boundary.common_mut();
+            if !common.reactors.contains(&id) {
+                common.reactors.push(id);
+                common.raw_record = None;
+            }
+            continue;
+        }
+        let Some(child) = document.folded_records.get(&handle) else {
+            continue;
+        };
+        let Some(EntityType::Polyline2D(owner)) = document.get_entity(child.owner) else {
+            continue;
+        };
+        let live = match child.kind {
+            OBJ_SEQEND => owner.seqend_handle == Some(handle),
+            OBJ_VERTEX_2D => owner.vertices.iter().any(|v| v.handle == handle),
+            _ => false,
+        };
+        if live && !child.reactors.contains(&id) {
+            if let Some(record) = document.folded_records.get_mut(&handle) {
+                record.reactors.push(id);
+            }
         }
     }
 }
