@@ -6819,3 +6819,7 @@ mod child_graphics_tests;
 #[cfg(test)]
 #[path = "child_stroke_tests.rs"]
 mod child_stroke_tests;
+
+#[cfg(test)]
+#[path = "vertex_data_tests.rs"]
+mod vertex_data_tests;
