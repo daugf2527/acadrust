@@ -402,4 +402,38 @@ mod tests {
         assert!(hatch.common.extended_data.get_record("AcDbBlockRepETag").is_none());
         assert!(document.block_records.get("*X309").is_none(), "the block goes");
     }
+
+    #[test]
+    fn promoted_hatch_installs_boundary_and_sequence_end_reactors_once() {
+        use crate::document::FoldedRecord;
+        use crate::entities::Polyline2D;
+        use crate::io::dwg::dwg_stream_writers::object_writer::common::OBJ_SEQEND;
+        use XDataValue::{Handle as Ref, Integer16 as I, Integer32 as L, Point3D, Real as R};
+
+        let mut doc = CadDocument::new();
+        let end = doc.allocate_handle();
+        let mut poly = Polyline2D::new();
+        poly.seqend_handle = Some(end);
+        let owner = doc.add_entity(EntityType::Polyline2D(poly)).unwrap();
+        doc.folded_records.insert(end, FoldedRecord {
+            owner, kind: OBJ_SEQEND, reactors: Vec::new(),
+            linetype: "ByLayer".into(), linetype_handle: None,
+        });
+        let mut insert = Insert::new("*X1", Vector3::ZERO);
+        let mut data = ExtendedDataRecord::new("ACAD");
+        data.values = vec![
+            XDataValue::String(MARKER.into()), Point3D(Vector3::ZERO),
+            Point3D(Vector3::UNIT_X), Point3D(Vector3::UNIT_Y),
+            R(0.0), Point3D(Vector3::UNIT_Z), XDataValue::String("SOLID".into()),
+            I(1), I(1), L(1), L(2), I(0), I(1), L(3),
+            R(0.0), R(0.0), R(1.0), R(0.0), R(0.0), R(1.0),
+            L(3), Ref(owner), Ref(end), Ref(end), I(0), I(1), L(0),
+        ];
+        insert.common.extended_data.add_record(data);
+        let id = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        convert_r14_hatches(&mut doc);
+        assert!(matches!(doc.get_entity(id), Some(EntityType::Hatch(_))));
+        assert_eq!(doc.get_entity(owner).unwrap().common().reactors, [id]);
+        assert_eq!(doc.folded_records[&end].reactors, [id]);
+    }
 }
