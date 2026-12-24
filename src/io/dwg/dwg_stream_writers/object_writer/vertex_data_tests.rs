@@ -27,16 +27,24 @@ fn fixture(version: DxfVersion) -> (CadDocument, Handle, Handle, Handle) {
     path.vertices[0].handle = vertex;
     path.seqend_handle = Some(end);
     let owner = doc.add_entity(EntityType::Polyline2D(path)).unwrap();
+    let mut hatch = crate::entities::Hatch::solid();
+    hatch.is_associative = true;
+    let mut path = crate::entities::BoundaryPath::new();
+    path.boundary_handles.push(end);
+    hatch.paths.push(path);
+    let hatch_id = doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
     let (mut bytes, mut offsets) = records(&doc);
     // Supply independent child records through the common entity encoder.
     let mut child = DwgObjectWriter::new(&doc).unwrap();
     let mut header = EntityCommon::new();
     header.owner_handle = owner;
     header.handle = end;
+    header.reactors.push(hatch_id);
     header.linetype = "Continuous".into();
     child.entity_preamble(common::OBJ_SEQEND, &header);
     child.register_object(end);
     header.handle = vertex;
+    header.reactors.clear();
     header.linetype = "ByLayer".into();
     let mut rec = ExtendedDataRecord::new("ACAD");
     rec.add_value(XDataValue::String(String::new()));
@@ -123,4 +131,42 @@ fn reused_child_handles_do_not_transfer_data_between_owners() {
     doc.add_entity(EntityType::Polyline2D(other)).unwrap();
     assert_eq!(inspect(&doc, vertex).0, 0);
     assert_eq!(inspect(&doc, end).1, 0);
+}
+
+#[test]
+fn hatch_source_can_be_a_folded_sequence_end() {
+    let (mut doc, owner, _, end) = fixture(DxfVersion::AC1021);
+    let hatch = doc
+        .entities()
+        .find(|e| matches!(e, EntityType::Hatch(_)))
+        .unwrap()
+        .common()
+        .handle;
+    let round_trip = |d: &CadDocument| {
+        let bytes = crate::DwgWriter::write_to_vec(d).unwrap();
+        crate::DwgReader::from_stream(std::io::Cursor::new(bytes))
+            .read()
+            .unwrap()
+    };
+    let saved = round_trip(&doc);
+    let Some(EntityType::Hatch(h)) = saved.get_entity(hatch) else {
+        panic!()
+    };
+    assert!(h.is_associative);
+    assert_eq!(h.paths[0].boundary_handles, [end]);
+    let (bytes, offsets) = records(&saved);
+    let pos = offsets[&end.value()];
+    let raw = DwgObjectReader::new(bytes, saved.version, offsets).unwrap();
+    let (kind, mut bits) = raw.read_record_at(pos as usize).unwrap();
+    assert_eq!(
+        raw.read_common_entity_data(&mut bits, kind).reactors,
+        [hatch.value()]
+    );
+    doc.remove_entity(owner).unwrap();
+    let saved = round_trip(&doc);
+    let Some(EntityType::Hatch(h)) = saved.get_entity(hatch) else {
+        panic!()
+    };
+    assert!(!h.is_associative);
+    assert!(h.paths[0].boundary_handles.is_empty());
 }
