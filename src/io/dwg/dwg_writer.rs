@@ -3610,6 +3610,38 @@ mod tests {
     }
 
     #[test]
+    fn imported_one_way_hatch_link_to_an_end_requires_its_original_owner() {
+        use crate::entities::{BoundaryPath, EntityType, Hatch, Polyline2D, Vertex2D};
+        use crate::{DwgReader, Vector3};
+        let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+        let end = doc.allocate_handle();
+        let mut poly = Polyline2D::new();
+        poly.add_vertex(Vertex2D::new(Vector3::ZERO));
+        poly.add_vertex(Vertex2D::new(Vector3::UNIT_X));
+        poly.seqend_handle = Some(end);
+        let owner = doc.add_entity(EntityType::Polyline2D(poly)).unwrap();
+        let mut hatch = Hatch::solid();
+        hatch.is_associative = true;
+        let mut path = BoundaryPath::new();
+        path.boundary_handles.push(end);
+        hatch.paths.push(path);
+        let h = doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+        let mut out = Cursor::new(Vec::new());
+        write_ac15(&mut out, &doc, doc.version).unwrap();
+        let mut read = DwgReader::from_stream(Cursor::new(out.into_inner())).read().unwrap();
+        let check = |d: &CadDocument, expected: bool| {
+            let bytes = DwgWriter::write_to_vec(d).unwrap();
+            let saved = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+            let Some(EntityType::Hatch(v)) = saved.get_entity(h) else { panic!() };
+            assert_eq!(v.is_associative, expected);
+            assert_eq!(v.paths[0].boundary_handles.contains(&end), expected);
+        };
+        check(&read, true);
+        read.remove_entity(owner).unwrap();
+        check(&read, false);
+    }
+
+    #[test]
     fn imported_hatch_links_survive_unrelated_edits() {
         use crate::entities::{BoundaryPath, Circle, EntityType, Hatch, Line};
         use crate::DwgReader;
