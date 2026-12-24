@@ -1370,6 +1370,16 @@ pub(crate) struct SourceChildGraphics {
     pub linetype_scale: f64,
 }
 
+/// Source-only stroke properties on records without an editable stroke.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceChildStroke {
+    pub owner: Handle,
+    pub kind: i16,
+    pub weight: crate::types::LineWeight,
+    pub linetype: String,
+    pub linetype_handle: Option<Handle>,
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1544,6 +1554,8 @@ pub struct CadDocument {
     /// Source associations with an empty source list or missing reverse links.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_child_strokes: SeededMap<Handle, SourceChildStroke>,
 
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
@@ -1788,6 +1800,7 @@ impl CadDocument {
             dwg_source_version: None,
             source_child_graphics: SeededMap::default(),
             source_hatch_links: SeededMap::default(),
+            source_child_strokes: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,

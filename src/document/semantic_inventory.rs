@@ -218,6 +218,7 @@ impl<'a> SemanticInventoryV1<'a> {
             section_view_reps: _,
             source_child_graphics: _,
             source_hatch_links: _,
+            source_child_strokes: _,
             next_handle: _,
         } = self.document;
 

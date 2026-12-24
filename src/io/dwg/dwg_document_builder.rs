@@ -542,6 +542,7 @@ struct Pass2Output {
     entity_next_handles: HashMap<Handle, Handle>,
     objects: HashMap<Handle, crate::objects::ObjectType>,
     child_graphics: HashMap<Handle, crate::document::SourceChildGraphics>,
+    child_strokes: HashMap<Handle, crate::document::SourceChildStroke>,
     eed_by_handle: HashMap<Handle, Vec<(u64, Vec<u8>)>>,
     xdic_by_handle: HashMap<Handle, Handle>,
     reactors_by_handle: HashMap<Handle, Vec<Handle>>,
@@ -575,6 +576,7 @@ impl Pass2Output {
             entity_next_handles: HashMap::new(),
             objects: HashMap::with_capacity(capacity / 8),
             child_graphics: HashMap::new(),
+            child_strokes: HashMap::new(),
             eed_by_handle: HashMap::new(),
             xdic_by_handle: HashMap::new(),
             reactors_by_handle: HashMap::new(),
@@ -602,6 +604,7 @@ impl Pass2Output {
         self.entity_next_handles.remove(&handle);
         self.objects.remove(&handle);
         self.child_graphics.remove(&handle);
+        self.child_strokes.remove(&handle);
         self.eed_by_handle.remove(&handle);
         self.xdic_by_handle.remove(&handle);
         self.reactors_by_handle.remove(&handle);
@@ -2680,6 +2683,9 @@ impl DwgDocumentBuilder {
                 document
                     .block_representations
                     .extend(chunk.output.block_representations.drain());
+                document
+                    .source_child_strokes
+                    .extend(chunk.output.child_strokes.drain());
                 document.fields.extend(chunk.output.fields.drain());
                 document
                     .dgn_ls_definitions
@@ -4357,6 +4363,26 @@ impl DwgDocumentBuilder {
                 document.header.model_space_block_handle,
                 document.header.paper_space_block_handle,
             );
+            // Only retain non-default strokes. A 3D vertex must still follow
+            // its parent's linetype when the polyline is edited.
+            if !self.skip_roundtrip_data
+                && matches!(type_code, OBJ_VERTEX_3D | OBJ_SEQEND)
+                && (entity_common.line_weight != LineWeight::ByLayer
+                    || (type_code == OBJ_SEQEND
+                        && (!entity_common.linetype.is_empty()
+                            || entity_common.linetype_handle.is_some())))
+            {
+                document.child_strokes.insert(
+                    entity_common.handle,
+                    crate::document::SourceChildStroke {
+                        owner: entity_common.owner_handle,
+                        kind: type_code,
+                        weight: entity_common.line_weight,
+                        linetype: entity_common.linetype.clone(),
+                        linetype_handle: entity_common.linetype_handle,
+                    },
+                );
+            }
             // Keep the verbatim record so an untouched entity can be copied on write
             // instead of re-encoded (see EntityCommon::raw_record).
             if !self.skip_roundtrip_data && matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND) {
