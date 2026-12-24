@@ -6806,3 +6806,7 @@ mod proxy_entity_layout_tests {
         assert_data(&mut record, version);
     }
 }
+
+#[cfg(test)]
+#[path = "child_graphics_tests.rs"]
+mod child_graphics_tests;
