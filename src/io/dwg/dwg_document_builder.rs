@@ -4395,12 +4395,10 @@ impl DwgDocumentBuilder {
             // Folding a child into its parent discards its EntityCommon.
             // Feed the existing object XDATA decoder and remember whose data it is.
             if !self.skip_roundtrip_data
-                && matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND)
-                && (!entity_data.common.eed_raw.is_empty()
-                    || !entity_common.reactors.is_empty()
-                    || (type_code == OBJ_SEQEND
-                        && (entity_common.linetype_handle.is_some()
-                            || !entity_common.linetype.eq_ignore_ascii_case("ByLayer"))))
+                && (type_code == OBJ_SEQEND
+                    || (type_code == OBJ_VERTEX_2D
+                        && (!entity_data.common.eed_raw.is_empty()
+                            || !entity_common.reactors.is_empty())))
             {
                 let id = entity_common.handle;
                 if !entity_data.common.eed_raw.is_empty() {

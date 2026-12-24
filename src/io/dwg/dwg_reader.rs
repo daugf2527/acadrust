@@ -1971,9 +1971,12 @@ impl<R: Read + Seek> DwgReader<R> {
                 let mut missing = std::collections::HashSet::new();
                 let mut any = false;
                 for handle in hatch.paths.iter().flat_map(|p| &p.boundary_handles) {
-                    let boundary = document.get_entity(*handle)?;
+                    let reactors = match document.get_entity(*handle) {
+                        Some(boundary) => &boundary.common().reactors,
+                        None => &document.folded_records.get(handle)?.reactors,
+                    };
                     any = true;
-                    if !boundary.common().reactors.contains(&id) {
+                    if !reactors.contains(&id) {
                         missing.insert(*handle);
                     }
                 }
