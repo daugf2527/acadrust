@@ -6810,3 +6810,7 @@ mod proxy_entity_layout_tests {
 #[cfg(test)]
 #[path = "child_graphics_tests.rs"]
 mod child_graphics_tests;
+
+#[cfg(test)]
+#[path = "child_stroke_tests.rs"]
+mod child_stroke_tests;
