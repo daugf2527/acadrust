@@ -1526,6 +1526,10 @@ pub struct CadDocument {
     /// `None` when not loaded from DWG (new/DXF).
     pub dwg_source_version: Option<DxfVersion>,
 
+    /// Source associations with an empty source list or missing reverse links.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1767,6 +1771,7 @@ impl CadDocument {
             reactors_by_handle: SeededMap::default(),
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
+            source_hatch_links: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
