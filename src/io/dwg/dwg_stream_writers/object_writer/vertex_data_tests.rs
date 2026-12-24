@@ -106,3 +106,21 @@ fn folded_sequence_end_keeps_its_explicit_linetype() {
     let (doc, _, _, end) = fixture(DxfVersion::AC1021);
     assert_eq!(inspect(&doc, end).1, 2);
 }
+
+#[test]
+fn reused_child_handles_do_not_transfer_data_between_owners() {
+    let (mut doc, owner, vertex, end) = fixture(DxfVersion::AC1021);
+    let EntityType::Polyline2D(path) = doc.get_entity_mut(owner).unwrap() else {
+        panic!()
+    };
+    path.vertices[0].handle = Handle::NULL;
+    path.seqend_handle = None;
+    let mut other = Polyline2D::new();
+    other.add_vertex(Vertex2D::new(Vector3::UNIT_Y));
+    other.add_vertex(Vertex2D::new(Vector3::UNIT_X));
+    other.vertices[0].handle = vertex;
+    other.seqend_handle = Some(end);
+    doc.add_entity(EntityType::Polyline2D(other)).unwrap();
+    assert_eq!(inspect(&doc, vertex).0, 0);
+    assert_eq!(inspect(&doc, end).1, 0);
+}

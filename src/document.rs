@@ -1348,6 +1348,14 @@ impl PartialEq for RecompositionTrace {
 pub(crate) struct LegacyMText(pub(crate) HashMap<Handle, Arc<(String, String)>>);
 
 #[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FoldedRecord {
+    pub owner: Handle,
+    pub kind: i16,
+    pub linetype: String,
+    pub linetype_handle: Option<Handle>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceHatchLinks {
     pub paths: Vec<Vec<Handle>>,
     pub missing: HashSet<Handle>,
@@ -1554,6 +1562,9 @@ pub struct CadDocument {
     /// Source associations with an empty source list or missing reverse links.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
+    /// Source identity of folded records with independent EED or end linetype.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) folded_records: SeededMap<Handle, FoldedRecord>,
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_child_strokes: SeededMap<Handle, SourceChildStroke>,
 
@@ -1799,6 +1810,7 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_child_graphics: SeededMap::default(),
+            folded_records: SeededMap::default(),
             source_hatch_links: SeededMap::default(),
             source_child_strokes: SeededMap::default(),
             preview: None,

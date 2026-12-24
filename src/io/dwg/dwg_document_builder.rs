@@ -543,6 +543,7 @@ struct Pass2Output {
     objects: HashMap<Handle, crate::objects::ObjectType>,
     child_graphics: HashMap<Handle, crate::document::SourceChildGraphics>,
     child_strokes: HashMap<Handle, crate::document::SourceChildStroke>,
+    folded_records: HashMap<Handle, crate::document::FoldedRecord>,
     eed_by_handle: HashMap<Handle, Vec<(u64, Vec<u8>)>>,
     xdic_by_handle: HashMap<Handle, Handle>,
     reactors_by_handle: HashMap<Handle, Vec<Handle>>,
@@ -577,6 +578,7 @@ impl Pass2Output {
             objects: HashMap::with_capacity(capacity / 8),
             child_graphics: HashMap::new(),
             child_strokes: HashMap::new(),
+            folded_records: HashMap::new(),
             eed_by_handle: HashMap::new(),
             xdic_by_handle: HashMap::new(),
             reactors_by_handle: HashMap::new(),
@@ -605,6 +607,7 @@ impl Pass2Output {
         self.objects.remove(&handle);
         self.child_graphics.remove(&handle);
         self.child_strokes.remove(&handle);
+        self.folded_records.remove(&handle);
         self.eed_by_handle.remove(&handle);
         self.xdic_by_handle.remove(&handle);
         self.reactors_by_handle.remove(&handle);
@@ -2663,6 +2666,9 @@ impl DwgDocumentBuilder {
                     .source_child_graphics
                     .extend(chunk.output.child_graphics.drain());
                 document
+                    .folded_records
+                    .extend(chunk.output.folded_records.drain());
+                document
                     .eed_by_handle
                     .extend(chunk.output.eed_by_handle.drain());
                 document
@@ -3627,7 +3633,10 @@ impl DwgDocumentBuilder {
                             xdata.add_record(record);
                         }
                     }
-                    if !xdata.is_empty() {
+                    if document.folded_records.contains_key(handle) {
+                        xdata.raw_dwg_eed.clone_from(blocks);
+                    }
+                    if !xdata.is_empty() || !xdata.raw_dwg_eed.is_empty() {
                         object_xdata.insert(*handle, xdata);
                     }
                 }
@@ -4382,6 +4391,26 @@ impl DwgDocumentBuilder {
                         linetype_handle: entity_common.linetype_handle,
                     },
                 );
+            }
+            // Folding a child into its parent discards its EntityCommon.
+            // Feed the existing object XDATA decoder and remember whose data it is.
+            if !self.skip_roundtrip_data
+                && matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND)
+                && (!entity_data.common.eed_raw.is_empty()
+                    || (type_code == OBJ_SEQEND
+                        && (entity_common.linetype_handle.is_some()
+                            || !entity_common.linetype.eq_ignore_ascii_case("ByLayer"))))
+            {
+                let id = entity_common.handle;
+                if !entity_data.common.eed_raw.is_empty() {
+                    document.eed_by_handle.insert(id, entity_data.common.eed_raw.clone());
+                }
+                document.folded_records.insert(id, crate::document::FoldedRecord {
+                    owner: entity_common.owner_handle,
+                    kind: type_code,
+                    linetype: entity_common.linetype.clone(),
+                    linetype_handle: entity_common.linetype_handle,
+                });
             }
             // Keep the verbatim record so an untouched entity can be copied on write
             // instead of re-encoded (see EntityCommon::raw_record).

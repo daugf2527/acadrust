@@ -108,6 +108,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         block_entity_handles: _,
         dwg_source_version: _,
         source_child_graphics: _,
+        folded_records: _,
         source_hatch_links: _,
         source_child_strokes: _,
         preview: _,
@@ -220,6 +221,14 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(stroke.owner);
         if let Some(handle) = stroke.linetype_handle {
             u.protect(handle);
+        }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (child, info) in &d.folded_records {
+        u.protect(*child);
+        u.protect(info.owner);
+        if let Some(h) = info.linetype_handle {
+            u.protect(h);
         }
     }
     for (h, _, _) in &d.raw_acds_fingerprint {

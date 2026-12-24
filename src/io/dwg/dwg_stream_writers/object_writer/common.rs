@@ -412,6 +412,22 @@ impl DwgObjectWriter<'_> {
             (color, invisible, linetype_scale)
         };
 
+        // Never attach a previous owner's data to a reused child handle.
+        let folded = self.document.folded_records.get(&handle).filter(|source| {
+            source.owner == owner_handle && source.kind == type_code && !handle.is_null()
+        });
+        let xdata = folded
+            .and_then(|_| self.document.object_xdata.get(&handle))
+            .unwrap_or(xdata);
+        let (linetype, linetype_handle) = match folded {
+            Some(source) if type_code == OBJ_SEQEND
+                && self.document.dwg_source_version == Some(self.dxf_version) =>
+            {
+                (source.linetype.as_str(), &source.linetype_handle)
+            }
+            _ => (linetype, linetype_handle),
+        };
+
         // ── MAIN + HANDLE: shared preamble (type + handle + xdata) ──
         self.write_common_data(type_code, handle, xdata);
 
