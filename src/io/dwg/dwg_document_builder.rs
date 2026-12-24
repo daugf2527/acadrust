@@ -4397,6 +4397,7 @@ impl DwgDocumentBuilder {
             if !self.skip_roundtrip_data
                 && matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND)
                 && (!entity_data.common.eed_raw.is_empty()
+                    || !entity_common.reactors.is_empty()
                     || (type_code == OBJ_SEQEND
                         && (entity_common.linetype_handle.is_some()
                             || !entity_common.linetype.eq_ignore_ascii_case("ByLayer"))))
@@ -4406,6 +4407,7 @@ impl DwgDocumentBuilder {
                     document.eed_by_handle.insert(id, entity_data.common.eed_raw.clone());
                 }
                 document.folded_records.insert(id, crate::document::FoldedRecord {
+                    reactors: entity_common.reactors.clone(),
                     owner: entity_common.owner_handle,
                     kind: type_code,
                     linetype: entity_common.linetype.clone(),

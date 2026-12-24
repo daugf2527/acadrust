@@ -416,6 +416,14 @@ impl DwgObjectWriter<'_> {
         let folded = self.document.folded_records.get(&handle).filter(|source| {
             source.owner == owner_handle && source.kind == type_code && !handle.is_null()
         });
+        let reactors = match folded {
+            Some(source) if reactors.is_empty()
+                && self.document.dwg_source_version == Some(self.dxf_version) =>
+            {
+                source.reactors.as_slice()
+            }
+            _ => reactors,
+        };
         let xdata = folded
             .and_then(|_| self.document.object_xdata.get(&handle))
             .unwrap_or(xdata);

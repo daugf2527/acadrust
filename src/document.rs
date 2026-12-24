@@ -1349,6 +1349,7 @@ pub(crate) struct LegacyMText(pub(crate) HashMap<Handle, Arc<(String, String)>>)
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FoldedRecord {
+    pub reactors: Vec<Handle>,
     pub owner: Handle,
     pub kind: i16,
     pub linetype: String,

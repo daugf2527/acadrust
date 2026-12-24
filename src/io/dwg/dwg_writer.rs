@@ -611,6 +611,24 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
     prepare_references(document, false);
 }
 
+// A folded record is not a top-level entity. Require both the source
+// back-link and continued membership in the very same POLYLINE.
+fn folded_hatch_source(doc: &CadDocument, handle: Handle, hatch: Handle) -> bool {
+    use super::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+    let Some(child) = doc.folded_records.get(&handle) else {
+        return false;
+    };
+    let Some(crate::entities::EntityType::Polyline2D(owner)) = doc.get_entity(child.owner) else {
+        return false;
+    };
+    child.reactors.contains(&hatch) && match child.kind {
+        OBJ_SEQEND => owner.seqend_handle == Some(handle),
+        OBJ_VERTEX_2D => owner.vertices.iter().any(|v| v.handle == handle),
+        _ => false,
+    }
+}
+
+
 fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_version_dwg: bool) {
     use crate::entities::EntityType;
     use crate::objects::ObjectType;
@@ -646,9 +664,12 @@ fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_ver
                                 .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
                     });
                 if (boundaries.is_empty() && source.is_none())
-                    || boundaries
-                        .iter()
-                        .any(|handle| document.get_entity(*handle).is_none())
+                    || boundaries.iter().any(|handle| {
+                        document.get_entity(*handle).is_none()
+                            && !(same_version_dwg && folded_hatch_source(
+                                document, *handle, hatch.common.handle,
+                            ))
+                    })
                 {
                     invalid_hatches.push(hatch.common.handle);
                     continue;
