@@ -221,6 +221,7 @@ impl<'a> SemanticInventoryV1<'a> {
             folded_records: _,
             source_hatch_links: _,
             source_child_strokes: _,
+            unresolved_dictionary_slots: _,
             next_handle: _,
         } = self.document;
 
