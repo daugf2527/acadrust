@@ -216,6 +216,9 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for (child, info) in &d.folded_records {
         u.protect(*child);
         u.protect(info.owner);
+        for reactor in &info.reactors {
+            u.protect(*reactor);
+        }
         if let Some((_, Some(handle))) = &info.linetype {
             u.protect(*handle);
         }

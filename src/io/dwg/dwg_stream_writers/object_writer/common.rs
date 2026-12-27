@@ -493,6 +493,13 @@ impl DwgObjectWriter<'_> {
             Some((name, lt_handle)) if type_code == OBJ_SEQEND => (name.as_str(), lt_handle),
             _ => (linetype, linetype_handle),
         };
+        let reactors = match folded {
+            Some(record) if reactors.is_empty() => record.reactors.as_slice(),
+            _ => reactors,
+        };
+        let xdata = folded
+            .and_then(|_| self.document.object_xdata.get(&handle))
+            .unwrap_or(xdata);
 
         // ── MAIN + HANDLE: shared preamble (type + handle + xdata) ──
         self.write_common_data(type_code, handle, xdata);

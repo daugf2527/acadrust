@@ -1378,6 +1378,7 @@ pub(crate) struct SourceHatchLinks {
 pub(crate) struct FoldedRecord {
     pub owner: Handle,
     pub kind: i16,
+    pub reactors: Vec<Handle>,
     pub color: Option<Color>,
     pub invisible: Option<bool>,
     pub linetype_scale: Option<f64>,
@@ -1387,7 +1388,8 @@ pub(crate) struct FoldedRecord {
 
 impl FoldedRecord {
     pub(crate) fn is_empty(&self) -> bool {
-        self.color.is_none()
+        self.reactors.is_empty()
+            && self.color.is_none()
             && self.invisible.is_none()
             && self.linetype_scale.is_none()
             && self.line_weight.is_none()
