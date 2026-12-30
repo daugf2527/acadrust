@@ -1213,6 +1213,52 @@ fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
 }
 
 #[test]
+fn a_hatch_loop_flagged_not_closed_with_unordered_edges_is_one_loop() {
+    // Closed, then missing its last bit at one corner.
+    for corner in [10.0, 9.9] {
+        unordered_square_is_hatched(corner);
+    }
+}
+
+fn unordered_square_is_hatched(corner: f64) {
+    // A square whose sides are stored out of order and in either direction,
+    // as some files write their "not closed" paths.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for (a, b) in [
+        ((0.0, 10.0), (10.0, 10.0)),
+        ((0.0, 0.0), (10.0, 0.0)),
+        ((10.0, corner), (10.0, 0.0)),
+        ((0.0, 10.0), (0.0, 0.0)),
+    ] {
+        path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+            start: Vector2::new(a.0, a.1),
+            end: Vector2::new(b.0, b.1),
+        }));
+    }
+    // Horizontal pattern lines, one every unit.
+    let mut pattern = crate::entities::HatchPattern::new("LINES");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::new(0.0, 0.5),
+        offset: Vector2::new(0.0, 1.0),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn: f64 = scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| stroke.points.windows(2))
+        .map(|pair| (pair[1] - pair[0]).length())
+        .sum();
+    assert!((drawn - 100.0).abs() < 1e-6, "{drawn} drawn, ten lines of 10 are 100 (corner {corner})");
+}
+
+#[test]
 fn sortents_draws_the_lower_handle_first() {
     let mut doc = doc();
     let mut first = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
@@ -1659,6 +1705,7 @@ fn truetype_text_run_carries_the_decoded_string() {
     assert_eq!(scene.glyphs[0].text, "Ø25");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn truetype_text_underline_is_a_stroke_under_the_span() {
     // The glyphs stay a TrueType run; the underline is a scene stroke beside
@@ -3803,6 +3850,7 @@ fn arc_text_characters_follow_the_circle() {
     assert!((anchors[1].position.y - anchors[0].position.x).abs() < 1e-5);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_bmp_image_keeps_its_pixel_and_its_frame() {
     let dir = std::env::temp_dir().join(format!("acadrust-image-{}", std::process::id()));
@@ -4044,15 +4092,15 @@ fn coordination_model_draws_the_definition_box() {
 }
 
 #[test]
+#[cfg(feature = "arch")]
 fn arch_profile_and_proxy_polyline_are_dedicated() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
         ExtendedEntity {
             common: EntityCommon::default(),
-            data: ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
+            data: ExtendedEntityData::Arch(crate::classes::ToolsetEntity {
                 dxf_name: "AEC_WALL".to_string(),
                 cpp_class_name: String::new(),
-                kind: crate::classes::arch::ArchKind::Wall,
                 profiles: vec![vec![Vector3::ZERO, Vector3::new(4.0, 0.0, 0.0)]],
                 dwg_type_code: 0,
                 dwg_handle_bits: 0,
@@ -4091,9 +4139,10 @@ fn arch_profile_and_proxy_polyline_are_dedicated() {
     }));
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_door_draws_the_opening_and_leaf() {
-    let doc = crate::classes::arch::door(900.0, 2100.0, None).expect("door");
+    let doc = crate::classes::aec::arch::door(900.0, 2100.0, None).expect("door");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 9);
@@ -4102,9 +4151,10 @@ fn constructed_aec_door_draws_the_opening_and_leaf() {
     assert!(max.x - min.x >= 900.0);
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_window_draws_the_frame_and_glazing() {
-    let doc = crate::classes::arch::window(1200.0, 1500.0, None).expect("window");
+    let doc = crate::classes::aec::arch::window(1200.0, 1500.0, None).expect("window");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 8);

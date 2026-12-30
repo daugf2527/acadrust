@@ -7,8 +7,9 @@
 //! before the named points where the crate's records keep an empty one.
 //! Without both, `cogo_points` decoded no application point database at
 //! all (0 of 538 in Survey-3.dwg, 0 of 2405 in Points-4a.dwg).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{cogo_points, CogoPoint};
+use acadrust::classes::aec::civil::{cogo_points, CogoPoint};
 use acadrust::DwgReader;
 
 /// The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.

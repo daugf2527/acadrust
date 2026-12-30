@@ -73,7 +73,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -176,7 +179,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -489,7 +495,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
             )));
         }
         if let crate::entities::EntityType::Extended(entity) = entity {
-            if let crate::entities::ExtendedEntityData::Arch(data) = &entity.data {
+            if let Some((toolset, data)) = entity.data.toolset_record() {
                 if data.raw_dwg_data.is_none()
                     || data
                         .dwg_source_version
@@ -497,11 +503,11 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                     || document.version == DxfVersion::AC1009
                 {
                     return Err(DxfError::NotImplemented(format!(
-                        "Cannot encode Arch entity {} at handle {} as DWG {:?}: compatible raw DWG data is required",
-                        data.dxf_name, entity.common.handle, document.version
+                        "Cannot encode {} entity {} at handle {} as DWG {:?}: compatible raw DWG data is required",
+                        toolset.name(), data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_aec_record(
                     data,
                     document.version,
                 )?;
@@ -544,7 +550,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         if document.is_unwritten_object(object) {
             continue;
         }
-        if let crate::objects::ObjectType::Arch(object) = object {
+        if let Some((toolset, object)) = object.toolset_record() {
             if object.raw_dwg_data.is_none()
                 || object
                     .raw_dwg_version
@@ -552,11 +558,11 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                 || document.version == DxfVersion::AC1009
             {
                 return Err(DxfError::NotImplemented(format!(
-                    "Cannot encode Arch object {} at handle {} as DWG {:?}: compatible raw DWG data is required",
-                    object.dxf_name, object.handle, document.version
+                    "Cannot encode {} object {} at handle {} as DWG {:?}: compatible raw DWG data is required",
+                    toolset.name(), object.dxf_name, object.handle, document.version
                 )));
             }
-            DwgObjectWriter::validate_architecture_object(object, document.version)?;
+            DwgObjectWriter::validate_aec_object(object, document.version)?;
         }
         if let crate::objects::ObjectType::DynamicBlock(value) = object {
             if let crate::objects::DynamicBlockData::PropertiesTable(table) = &value.data {
@@ -693,6 +699,33 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
 /// The caller's document stays unchanged; corrections exist only in the output
 /// copy.
 pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    prepare_references(document, false);
+}
+
+// A folded record is not a top-level entity. Require continued membership
+// in the very same POLYLINE, and a source back-link unless unchanged one-way.
+fn folded_hatch_source(
+    doc: &CadDocument,
+    handle: Handle,
+    hatch: Handle,
+    allow_one_way: bool,
+) -> bool {
+    use super::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+    let Some(child) = doc.folded_records.get(&handle) else {
+        return false;
+    };
+    let Some(crate::entities::EntityType::Polyline2D(owner)) = doc.get_entity(child.owner) else {
+        return false;
+    };
+    (allow_one_way || child.reactors.contains(&hatch))
+        && match child.kind {
+            OBJ_SEQEND => owner.seqend_handle == Some(handle),
+            OBJ_VERTEX_2D => owner.vertices.iter().any(|v| v.handle == handle),
+            _ => false,
+        }
+}
+
+fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_version_dwg: bool) {
     use crate::entities::EntityType;
     use crate::objects::ObjectType;
     use std::collections::{HashMap, HashSet};
@@ -714,15 +747,37 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                     .iter()
                     .flat_map(|path| path.boundary_handles.iter().copied())
                     .collect();
-                if boundaries.is_empty()
-                    || boundaries
-                        .iter()
-                        .any(|handle| document.get_entity(*handle).is_none())
+                // A normal save need not repair a pre-existing one-way link.
+                // Keep the repair for new links and deleted boundaries.
+                let source = document
+                    .source_hatch_links
+                    .get(&hatch.common.handle)
+                    .filter(|links| {
+                        same_version_dwg
+                            && links
+                                .paths
+                                .iter()
+                                .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
+                    });
+                if (boundaries.is_empty() && source.is_none())
+                    || boundaries.iter().any(|handle| {
+                        document.get_entity(*handle).is_none()
+                            && !(same_version_dwg
+                                && folded_hatch_source(
+                                    document,
+                                    *handle,
+                                    hatch.common.handle,
+                                    source.is_some_and(|links| links.missing.contains(handle)),
+                                ))
+                    })
                 {
                     invalid_hatches.push(hatch.common.handle);
                     continue;
                 }
                 for boundary_handle in boundaries {
+                    if source.is_some_and(|links| links.missing.contains(&boundary_handle)) {
+                        continue;
+                    }
                     if document
                         .get_entity(boundary_handle)
                         .is_some_and(|boundary| {
@@ -1045,13 +1100,15 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
 
 /// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
 /// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
-/// those back (#1525), so the writer must split them again.
+/// those back (#1525), so the writer must split them again. What the reader
+/// kept for that and no line took back is left out.
 fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if document.version < DxfVersion::AC1032
         && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
     {
         crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
+    crate::io::dxf::multiline_attributes::drop_line_dictionaries(document);
 }
 
 /// An INSERT's SEQEND is written under a handle no other record of the drawing has.
@@ -1095,6 +1152,9 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
             EntityType::Insert(i) => {
                 used.extend(i.attributes.iter().map(|a| a.common.handle.value()))
             }
+            EntityType::PolygonMesh(mesh) => {
+                used.extend(mesh.vertices.iter().map(|v| v.common.handle.value()))
+            }
             EntityType::Polyline3D(p) => used.extend(p.vertices.iter().map(|v| v.handle.value())),
             _ => {}
         }
@@ -1103,6 +1163,8 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let clashes: Vec<Handle> = doc
         .entities()
         .filter(|e| match e {
+            EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
+            EntityType::PolygonMesh(mesh) => mesh.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
             EntityType::Polyline2D(p) => {
@@ -1120,6 +1182,8 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let output = document.to_mut();
     for handle in clashes {
         match output.get_entity_mut(handle) {
+            Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
+            Some(EntityType::PolygonMesh(mesh)) => mesh.seqend_handle = None,
             Some(EntityType::Insert(i)) => i.seqend_handle = None,
             Some(EntityType::Polyline2D(p)) => {
                 for v in &mut p.vertices {
@@ -1210,7 +1274,9 @@ pub(crate) fn prepare_table_keys(document: &mut std::borrow::Cow<'_, CadDocument
 
 fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     use crate::objects::{ObjectType, XRecordValue};
-    if document.version < DxfVersion::AC1024 {
+    let version = document.version;
+    crate::document::vertex_ids::prepare_vertex_ids(document, version);
+    if version < DxfVersion::AC1024 {
         return;
     }
     let key_of = |value: &XRecordValue| value.as_string().map(str::to_string);
@@ -1298,6 +1364,10 @@ fn entity_class_name(entity: &crate::entities::EntityType) -> &str {
         crate::entities::EntityType::Insert(insert) if insert.view_rep_handle.is_some() => {
             "ACDBVIEWREPBLOCKREFERENCE"
         }
+        crate::entities::EntityType::RasterImage(crate::entities::RasterImage {
+            stored_class: Some(class),
+            ..
+        }) => &class.dxf_name,
         _ => entity.as_entity().entity_type(),
     }
 }
@@ -1335,6 +1405,22 @@ fn objects_in_handle_order(document: &CadDocument) -> Vec<(Handle, &crate::objec
 /// class, and readers refuse the proxy (ODA: "No ClassId").
 fn prepare_legacy_classes(document: &mut CadDocument) {
     let proxies = proxy_classes(document);
+    // The classes of toolset records can share a DXF name.
+    let entities = document.entities().filter_map(|entity| match entity {
+        crate::entities::EntityType::Extended(entity) => {
+            entity.data.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name))
+        }
+        _ => None,
+    });
+    let objects = objects_in_handle_order(document)
+        .into_iter()
+        .filter_map(|(_, object)| object.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name)));
+    let mut named = std::collections::HashSet::new();
+    let toolsets: Vec<_> = entities
+        .chain(objects)
+        .filter(|names| named.insert(*names))
+        .filter_map(|(dxf_name, cpp_class_name)| document.classes.get_exact(dxf_name, cpp_class_name).cloned())
+        .collect();
     let entity_classes = document.entities().map(entity_class_name);
     let object_classes = objects_in_handle_order(document)
         .into_iter()
@@ -1368,6 +1454,7 @@ fn prepare_legacy_classes(document: &mut CadDocument) {
             document.classes.add_or_update(class);
         }
     }
+    toolsets.into_iter().for_each(|class| document.classes.add_exact(class));
 
     for (proxy, class) in proxies {
         let Some(number) = document
@@ -1528,7 +1615,7 @@ mod solid_history;
 /// Bring a document into shape for a version older than the one it came from.
 ///
 /// R14 and older expect a VxTable record per viewport. Style dictionaries are
-/// removed before the version that introduced their objects.
+/// removed on down-conversion before the version that introduced their objects.
 fn prepare_legacy_document(document: &mut CadDocument) {
     if document.version <= DxfVersion::AC1014 {
         let missing: Vec<_> = document
@@ -1568,7 +1655,10 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     // TABLESTYLE is an R2004 object. MLEADERSTYLE is an R2007 object.
     // R2004 saves keep ACAD_MLEADERSTYLE when that class is already declared,
     // in the pre-R2010 record layout. Older saves drop the dictionary and the
-    // style object it holds.
+    // style object it holds. A same-version DWG can already contain
+    // these dictionaries. Removing them would orphan the style handles
+    // stored by its entities, including MULTILEADER in R2000 files.
+    let same_version = document.dwg_source_version == Some(document.version);
     use crate::objects::ObjectType;
     let keep_mleader_style = document.version >= DxfVersion::AC1018
         && document.classes.get_by_name("MLEADERSTYLE").is_some();
@@ -1576,6 +1666,9 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     let mut obsolete = Vec::new();
     if let Some(ObjectType::Dictionary(root)) = document.objects.get_mut(&root_handle) {
         root.entries.retain(|(name, handle)| {
+            if same_version {
+                return true;
+            }
             let remove = (name == "ACAD_MLEADERSTYLE"
                 && document.version < DxfVersion::AC1021
                 && !keep_mleader_style)
@@ -1896,6 +1989,39 @@ fn prepare_header(
             });
         if !is_default_name || !handle_is_valid_custom {
             h.current_dimstyle_handle = s.handle;
+        }
+    }
+    // The current linetype and multiline style ($CELTYPE, $CMLSTYLE) in the same way.
+    if let Some(lt) = document
+        .line_types
+        .iter()
+        .find(|lt| lt.name.eq_ignore_ascii_case(&h.current_linetype_name))
+    {
+        let is_default_name = h.current_linetype_name.eq_ignore_ascii_case("ByLayer");
+        let handle_is_valid_custom = !h.current_linetype_handle.is_null()
+            && document.line_types.iter().any(|t| {
+                t.handle == h.current_linetype_handle && !t.name.eq_ignore_ascii_case("ByLayer")
+            });
+        if !is_default_name || !handle_is_valid_custom {
+            h.current_linetype_handle = lt.handle;
+        }
+    }
+    // A handle that names no style gets Standard's below.
+    if !h.multiline_style.eq_ignore_ascii_case("Standard") {
+        let named = document
+            .objects
+            .values()
+            .filter_map(|object| match object {
+                crate::objects::ObjectType::MLineStyle(s)
+                    if s.name.eq_ignore_ascii_case(&h.multiline_style) && !s.handle.is_null() =>
+                {
+                    Some(s.handle)
+                }
+                _ => None,
+            })
+            .min_by_key(|handle| handle.value());
+        if let Some(handle) = named {
+            h.current_multiline_style_handle = handle;
         }
     }
 
@@ -2475,6 +2601,13 @@ fn write_ac21_impl<W: Write + Seek>(
 ) -> Result<()> {
     // AC21 writer reserves 0x480 bytes at file start (0x80 metadata + 0x400 file header)
     let mut fhw = DwgFileHeaderWriterAC21::new(version, output)?;
+    // Readers use the AC1021 maintenance release to infer defaults such as
+    // MSLTSCALE when no explicit dictionary variable exists. Zero is valid.
+    if document.dwg_source_version == Some(version) {
+        fhw.maintenance_version = document.maintenance_version;
+    }
+    let maint = fhw.maintenance_version;
+    fhw.code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
@@ -2558,7 +2691,6 @@ fn write_ac21_impl<W: Write + Seek>(
 
     // Classes
     let classes = reconciled_classes(document, &class_instance_counts, class_counts_complete);
-    let maint = document.maintenance_version;
     let header_encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(
         crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page),
     );
@@ -2567,7 +2699,11 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::CLASSES, &classes_data)?;
 
     // AuxHeader (uses corrected HANDSEED)
-    let aux_data = aux_header_writer::write_aux_header(version, &corrected_header);
+    let aux_data = aux_header_writer::write_aux_header_with_release(
+        version,
+        &corrected_header,
+        i16::from(maint),
+    );
     fhw.add_section(output, section_names::AUX_HEADER, &aux_data)?;
 
     // Header (uses corrected HANDSEED)
@@ -3634,6 +3770,73 @@ mod tests {
     }
 
     #[test]
+    fn imported_hatch_links_survive_unrelated_edits() {
+        use crate::entities::{BoundaryPath, Circle, EntityType, Hatch, Line};
+        use crate::DwgReader;
+        let mut d = CadDocument::with_version(DxfVersion::AC1015);
+        let edge = d.add_entity(EntityType::Circle(Circle::new())).unwrap();
+        let mut add = |source: Option<Handle>| {
+            let mut hatch = Hatch::solid();
+            hatch.is_associative = true;
+            let mut path = BoundaryPath::new();
+            path.boundary_handles.extend(source);
+            hatch.paths.push(path);
+            d.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap()
+        };
+        let empty = add(None);
+        let linked = add(Some(edge));
+        // Encode the source state without the public writer's repair pass.
+        let mut out = Cursor::new(Vec::new());
+        write_ac15(&mut out, &d, d.version).unwrap();
+        let mut read = DwgReader::from_stream(Cursor::new(out.into_inner()))
+            .read()
+            .unwrap();
+        let check = |doc: &CadDocument| {
+            let Some(EntityType::Hatch(h)) = doc.get_entity(empty) else {
+                panic!("missing hatch")
+            };
+            let Some(EntityType::Hatch(other)) = doc.get_entity(linked) else {
+                panic!("missing hatch")
+            };
+            assert_eq!(other.paths[0].boundary_handles, [edge]);
+            assert_eq!(
+                (
+                    h.is_associative,
+                    doc.get_entity(edge).unwrap().common().reactors.clone()
+                ),
+                (true, vec![])
+            );
+        };
+        check(&read);
+        read.add_entity(EntityType::Line(Line::from_coords(
+            0., 0., 0., 100., 0., 0.,
+        )))
+        .unwrap();
+        let bytes = DwgWriter::write_to_vec(&read).unwrap();
+        check(&DwgReader::from_stream(Cursor::new(bytes)).read().unwrap());
+
+        // A changed source list is a new association, and a removed
+        // boundary must not leave a dangling link.
+        if let Some(EntityType::Hatch(h)) = read.get_entity_mut(empty) {
+            h.paths[0].boundary_handles.push(edge);
+        }
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        assert_eq!(
+            prepared.get_entity(edge).unwrap().common().reactors,
+            [empty]
+        );
+        read.remove_entity(edge).unwrap();
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        let Some(EntityType::Hatch(h)) = prepared.get_entity(linked) else {
+            panic!("missing hatch")
+        };
+        assert!(!h.is_associative);
+        assert!(h.paths[0].boundary_handles.is_empty());
+    }
+
+    #[test]
     fn output_copy_repairs_associative_hatch_reactors() {
         use crate::entities::{BoundaryPath, Circle, EntityType, Hatch};
 
@@ -4527,6 +4730,58 @@ mod tests {
             other => panic!("no round-trip record: {other:?}"),
         }
         (doc, handle, record)
+    }
+
+    fn legacy_style_with_sparse_record(version: DxfVersion) -> (CadDocument, Handle) {
+        use crate::objects::{VisualStyle, XRecordEntry, XRecordValue};
+        let (mut doc, handle, _) =
+            visual_style_with_roundtrip_record(VisualStyle::new().legacy_properties());
+        doc.version = version;
+        doc.dwg_source_version = Some(version);
+        let record = doc.xrecord_mut(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+        // A selector beyond the property bag is still part of the file.
+        record.entries.extend([
+            XRecordEntry::new(102, XRecordValue::String("RTVSPropertyOp62".into())),
+            XRecordEntry::new(70, XRecordValue::Int16(0)),
+        ]);
+        crate::objects::restore_visual_style_roundtrip(&mut doc);
+        (doc, handle)
+    }
+
+    #[test]
+    fn legacy_visual_style_keeps_the_source_record_on_an_unrelated_save() {
+        for version in [DxfVersion::AC1018, DxfVersion::AC1021] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(version);
+            let before = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap().entries.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let saved = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert_eq!(saved.entries.len(), before.len());
+            assert_eq!(saved.entries, before);
+        }
+    }
+
+    #[test]
+    fn legacy_visual_style_still_serializes_edited_flags_and_values() {
+        use crate::objects::{ObjectType, VisualStylePropertyValue};
+        for edit_flag in [false, true] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(DxfVersion::AC1021);
+            let Some(ObjectType::VisualStyle(style)) = doc.objects.get_mut(&handle) else {
+                panic!("missing visual style");
+            };
+            if edit_flag {
+                style.properties[4].enabled = 0;
+            } else {
+                style.properties[28].value = VisualStylePropertyValue::Bool(true);
+            }
+            let expected = style.properties.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let mut decoded = crate::objects::VisualStyle::new();
+            decoded.properties = decoded.legacy_properties();
+            let record = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert!(decoded.restore_post_2010_properties(&record.entries));
+            assert_eq!(decoded.properties[4].enabled, expected[4].enabled);
+            assert_eq!(decoded.properties[28], expected[28]);
+        }
     }
 
     #[test]

@@ -115,13 +115,13 @@ impl<R: Read + Seek> DxfBinaryReader<R> {
         if self.str_buf.last() == Some(&0) {
             self.str_buf.pop();
         }
-        // Try UTF-8 first (borrow check), then fall back to lossy conversion
+        // Match DxfTextReader for undeclared code pages: valid UTF-8, then Latin-1.
         let s = if let Some(encoding) = self.encoding {
             encoding.decode(&self.str_buf).0.into_owned()
         } else {
             match std::str::from_utf8(&self.str_buf) {
                 Ok(s) => s.to_owned(),
-                Err(_) => String::from_utf8_lossy(&self.str_buf).into_owned(),
+                Err(_) => self.str_buf.iter().copied().map(char::from).collect(),
             }
         };
         self.str_buf.clear(); // keep the allocation for reuse
@@ -275,5 +275,47 @@ impl<R: Read + Seek> DxfStreamReader for DxfBinaryReader<R> {
 
     fn diagnostic_context(&self) -> DxfStreamContext {
         self.context.clone()
+    }
+}
+
+#[cfg(test)]
+mod binary_codepage_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn reader(bytes: &[u8]) -> DxfBinaryReader<Cursor<Vec<u8>>> {
+        let data = [BINARY_SENTINEL, b"\0SECTION\0\x01", bytes, b"\0"].concat();
+        let mut input = DxfBinaryReader::new(BufReader::new(Cursor::new(data))).unwrap();
+        input.read_pair().unwrap().unwrap();
+        input
+    }
+
+    #[test]
+    fn undeclared_legacy_diameter_matches_text_dxf() {
+        let mut input = reader(b"\xd845,6");
+        assert_eq!(
+            input.read_pair().unwrap().unwrap().value_string,
+            "\u{d8}45,6"
+        );
+    }
+
+    #[test]
+    fn valid_utf8_stays_utf8() {
+        let label = "\u{76f4}\u{5f84}\u{d8}45,6";
+        assert_eq!(
+            reader(label.as_bytes())
+                .read_pair()
+                .unwrap()
+                .unwrap()
+                .value_string,
+            label
+        );
+    }
+
+    #[test]
+    fn declared_code_page_takes_precedence() {
+        let mut input = reader(b"\x80");
+        input.set_encoding(encoding_rs::WINDOWS_1252.into());
+        assert_eq!(input.read_pair().unwrap().unwrap().value_string, "\u{20ac}");
     }
 }

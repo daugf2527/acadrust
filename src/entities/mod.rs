@@ -58,6 +58,7 @@ pub mod table;
 pub mod text;
 pub mod tolerance;
 pub mod underlay;
+pub mod online_map;
 pub mod unknown_entity;
 pub mod view_border;
 pub mod viewport;
@@ -129,7 +130,7 @@ pub use proxy_graphics::{
 };
 pub use raster_image::{
     ClipBoundary, ClipMode, ClipType, ImageDefinition, ImageDisplayFlags, ImageDisplayQuality,
-    RasterImage, RasterImageBuilder, ResolutionUnit,
+    ImageStoredClass, RasterImage, RasterImageBuilder, ResolutionUnit,
 };
 pub use ray::Ray;
 pub use section_symbol::{SectionSymbol, SectionSymbolPoint, SectionViewStyle};
@@ -155,6 +156,7 @@ pub use underlay::{
     DgnUnderlay, DgnUnderlayDefinition, DwfUnderlay, DwfUnderlayDefinition, PdfUnderlay,
     PdfUnderlayDefinition, Underlay, UnderlayDefinition, UnderlayDisplayFlags, UnderlayType,
 };
+pub use online_map::OnlineMap;
 pub use unknown_entity::UnknownEntity;
 pub use view_border::ViewBorder;
 pub use viewport::{GridFlags, StandardView, Viewport, ViewportRenderMode, ViewportStatusFlags};
@@ -977,6 +979,8 @@ mod storage_data_tests {
     #[test]
     fn entity_type_stays_narrow() {
         let size = size_of::<EntityType>();
-        assert!(size <= 856, "EntityType is {size} bytes");
+        assert!(size <= 592, "EntityType is {size} bytes");
+        let size = size_of::<EntityCommon>();
+        assert!(size <= 328, "EntityCommon is {size} bytes");
     }
 }

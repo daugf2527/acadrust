@@ -419,6 +419,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 normal: _,
                 vertices: _,
                 seqend_handle: _,
+                seqend_line_weight: _,
             } = v;
             for (index, p) in v.vertices.iter().enumerate() {
                 if !p.handle.is_null() {
@@ -445,7 +446,11 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 elevation: _,
                 normal: _,
                 vertices: _,
+                seqend_handle: _,
             } = v;
+            if let Some(h) = v.seqend_handle.filter(|h| !h.is_null()) {
+                u.primary(h, "polyline3d.seqend_handle")?;
+            }
             for (index, p) in v.vertices.iter().enumerate() {
                 let Vertex3DPolyline {
                     handle: _,
@@ -873,6 +878,7 @@ const _: fn(&Vertex2D) = |v| {
         curve_tangent: _,
         id: _,
         handle: _,
+        line_weight: _,
     } = v;
 };
 const _: fn(&Vertex3D) = |v| {

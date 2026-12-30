@@ -331,6 +331,10 @@ fn no_copy_or_scale_layer_is_left() {
     let doc = fixture("annotative_2007.dwg");
     assert_eq!(decomposition_inserts(&doc), Vec::<String>::new());
     assert_eq!(decomposition_layers(&doc), Vec::<String>::new());
+    assert!(!doc.recomposed_layer_handles().is_empty());
+    for h in doc.recomposed_layer_handles() {
+        assert!(doc.layers.iter().all(|layer| layer.handle != *h));
+    }
     let listed = recompose_list(&doc);
     for (handle, _, name) in KINDS {
         assert!(
@@ -551,4 +555,136 @@ fn a_single_scale_object_goes_back_to_its_own_layer() {
             "{handle:X}"
         );
     }
+}
+
+#[test]
+fn an_unrelated_scale_layer_survives_recomposition() {
+    use acadrust::objects::{XRecord, XRecordEntry};
+    use acadrust::tables::Layer;
+
+    let mut doc = fixture("annotative_2007.dwg");
+    let scale = doc.objects.iter().find_map(|(handle, object)| {
+        matches!(object, ObjectType::Scale(_)).then_some(*handle)
+    }).unwrap();
+    let original = doc.layers.get("0").unwrap().handle;
+    let mut layer = Layer::new("Unused scale");
+    let handle = doc.allocate_handle();
+    layer.handle = handle;
+    doc.layers.add(layer).unwrap();
+    let key = "ASDK_XREC_ANNO_SCALE_INFO";
+    doc.ensure_xrecord(handle, key);
+    let info = doc.xrecord_mut(handle, key).unwrap();
+    info.add_entry(XRecordEntry::int16(70, 1));
+    info.add_entry(XRecordEntry::handle(340, scale));
+    info.add_entry(XRecordEntry::handle(340, original));
+    info.add_entry(XRecordEntry::int16(70, -1));
+    info.synchronize_object_references();
+
+    // The recompose list is shared by other objects. Its presence does
+    // not imply that this layer was ever used by a decomposed copy.
+    let list = "ACDB_RECOMPOSE_DATA";
+    let mut record = XRecord::named(list);
+    let id = doc.allocate_handle();
+    record.handle = id;
+    record.owner = doc.header.named_objects_dict_handle;
+    record.add_entry(XRecordEntry::int32(90, 1));
+    record.add_entry(XRecordEntry::handle(330, Handle::new(MTEXT)));
+    record.synchronize_object_references();
+    doc.objects.insert(id, ObjectType::XRecord(record));
+    doc.named_objects_dictionary_mut().unwrap().add_entry(list, id);
+
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let check = |drawing: &CadDocument| {
+        assert!(!drawing.recomposed_layer_handles().contains(&handle));
+        assert_eq!(drawing.layers.get("Unused scale").map(|l| l.handle), Some(handle));
+        assert_eq!(drawing.xrecord(handle, key).unwrap().entries.len(), 4);
+    };
+    check(&DwgReader::from_stream(Cursor::new(&bytes)).read().unwrap());
+    for shard in read_shards(&bytes) {
+        check(&shard);
+    }
+}
+
+#[test]
+fn an_in_place_dimension_keeps_its_own_dstyle_overrides() {
+    use XDataValue::{ControlString, Integer16, Real, String as Text};
+    let doc = fixture("annotative-single-2007.dwg");
+    let expected = [
+        Text("DSTYLE".into()),
+        ControlString("{".into()),
+        Integer16(40),
+        Real(20.0),
+        Integer16(279),
+        Integer16(0),
+        Integer16(289),
+        Integer16(3),
+        Integer16(174),
+        Integer16(0),
+        Integer16(175),
+        Integer16(0),
+        Integer16(172),
+        Integer16(1),
+        ControlString("}".into()),
+    ];
+    for drawing in [&doc, &dwg_round_trip(&doc)] {
+        let dim = entity(drawing, 0x2DE);
+        assert_eq!(dim.common().layer, "DIM");
+        assert_eq!(scales(drawing, dim), [("1:20".to_owned(), true)]);
+        assert_eq!(
+            dim.common().extended_data.get_record("ACAD").map(|r| r.values.as_slice()),
+            Some(expected.as_slice())
+        );
+    }
+}
+
+#[test]
+fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
+    let doc = fixture("annotative-mixed-2007.dwg");
+    let dim = entity(&doc, 0x2F3);
+    assert_eq!(scales(&doc, dim).len(), 3);
+    if let Some(acad) = dim.common().extended_data.get_record("ACAD") {
+        assert!(!acad.values.windows(2).any(|pair| {
+            matches!(pair, [XDataValue::Integer16(40), XDataValue::Real(v)] if *v == 20.0)
+        }));
+    }
+}
+
+#[test]
+fn decomposed_text_uses_paper_height_when_default_scale_is_not_one() {
+    let doc = fixture("annotative-mixed-2007.dwg");
+    let EntityType::Text(text) = entity(&doc, 0x2EE) else {
+        panic!("missing recomposed TEXT");
+    };
+    assert_eq!(scales(&doc, entity(&doc, 0x2EE)).len(), 3);
+    // The three model representations measure 50/20, 125/50 and 250/100.
+    assert_eq!(text.height, 2.5);
+}
+
+#[test]
+fn unrelated_recompose_entries_do_not_consume_handles_on_each_read() {
+    use acadrust::objects::{XRecord, XRecordEntry};
+
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let target = doc.add_entity(EntityType::MText(Box::new(acadrust::entities::MText::new()))).unwrap();
+    let key = "ACDB_RECOMPOSE_DATA";
+    let id = doc.allocate_handle();
+    let mut record = XRecord::named(key);
+    record.handle = id;
+    record.owner = doc.header.named_objects_dict_handle;
+    record.add_entry(XRecordEntry::int32(90, 1));
+    record.add_entry(XRecordEntry::handle(330, target));
+    record.synchronize_object_references();
+    doc.objects.insert(id, ObjectType::XRecord(record));
+    doc.named_objects_dictionary_mut().unwrap().add_entry(key, id);
+
+    let round_trip = |drawing: &CadDocument| {
+        let bytes = DwgWriter::write_to_vec(drawing).unwrap();
+        DwgReader::from_stream(Cursor::new(bytes)).read().unwrap()
+    };
+    let first = round_trip(&doc);
+    let second = round_trip(&first);
+    assert_eq!(recompose_list(&first), vec![target]);
+    assert_eq!(recompose_list(&second), vec![target]);
+    assert_eq!(second.header.handle_seed, first.header.handle_seed);
+    assert_eq!(second.next_handle(), first.next_handle());
 }

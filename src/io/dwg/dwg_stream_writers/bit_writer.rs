@@ -76,6 +76,23 @@ impl DwgBitWriter {
         crate::io::dxf::code_page::encode_legacy_string(text, self.encoding)
     }
 
+    /// The text of an MTEXT, whose fonts may name another code page before
+    /// R2007.
+    pub(crate) fn write_mtext_text(&mut self, text: &str) {
+        if self.version.uses_unicode_text() {
+            self.write_variable_text(text);
+            return;
+        }
+        let mut bytes = crate::io::dxf::code_page::encode_legacy_mtext(text, self.encoding);
+        if bytes.len() > i16::MAX as usize {
+            // Escapes made it too long for the record: letters of another set
+            // are better than no text.
+            bytes = self.encode_legacy_text(text);
+        }
+        self.write_bit_short(bytes.len() as i16);
+        self.write_bytes(&bytes);
+    }
+
     /// Get the DWG version.
     pub fn version(&self) -> DwgVersion {
         self.version
@@ -807,6 +824,19 @@ impl DwgBitWriter {
         transparency: &Transparency,
         is_book_color: bool,
     ) {
+        self.write_en_color_with_index(color, transparency, is_book_color, 0);
+    }
+
+    /// [`Self::write_en_color_with_book`], with the colour index a record
+    /// stored beside its true colour (the word's low bits; most records
+    /// store 0 there, some keep the nearest index).
+    pub fn write_en_color_with_index(
+        &mut self,
+        color: &Color,
+        transparency: &Transparency,
+        is_book_color: bool,
+        true_color_index: u16,
+    ) {
         if !self.version.supports_true_color() {
             self.write_bit_short(color.approximate_index());
             return;
@@ -821,7 +851,7 @@ impl DwgBitWriter {
         let mut word = if is_book_color {
             0xC000 | (color.approximate_index() as u16 & 0x1FFF)
         } else if packed_rgb.is_some() {
-            0x8000
+            0x8000 | (true_color_index & 0x1FFF)
         } else {
             color.approximate_index() as u16 & 0x1FFF
         };

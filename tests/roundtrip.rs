@@ -593,6 +593,15 @@ fn compare_single_entity(
     let mut rt_clone = rt.clone();
     normalize_entity_for_comparison(&mut orig_clone);
     normalize_entity_for_comparison(&mut rt_clone);
+    // A new polyline gets its first SEQEND on write. Keep comparing any
+    // pre-existing identity so a dropped or reassigned handle still fails.
+    if let (EntityType::Polyline3D(before), EntityType::Polyline3D(after)) =
+        (&orig_clone, &mut rt_clone)
+    {
+        if before.seqend_handle.is_none() && after.seqend_handle.is_some_and(|h| !h.is_null()) {
+            after.seqend_handle = None;
+        }
+    }
 
     if orig_clone != rt_clone {
         // Generate a detailed diff by comparing Debug output line by line
@@ -2330,7 +2339,8 @@ fn dwg_mtext_background_fill_byblock_r2018() {
 
 #[test]
 fn dwg_mtext_text_frame_r2018() {
-    // A frame alone has no background-fill payload in the R2018 layout.
+    // A frame alone has the background-fill payload in a file of the
+    // maintenance version written here (328, as AutoCAD 2025's).
     let mut mtext = MText::with_value("Framed", Vector3::new(0.0, 0.0, 0.0));
     mtext.background_fill_flags = 0x10; // TextFrame, no fill color bit
     mtext.background_scale = 2.0;
@@ -2338,11 +2348,11 @@ fn dwg_mtext_text_frame_r2018() {
 
     let rt = dwg_roundtrip_mtext(DxfVersion::AC1032, mtext.clone());
     assert_eq!(rt.background_fill_flags, 0x10, "R2018 text-frame flag");
-    assert_eq!(rt.background_scale, 1.5, "R2018 text-frame default scale");
+    assert_eq!(rt.background_scale, 2.0, "R2018 text-frame scale");
     assert_eq!(
         rt.background_color,
-        Color::ByLayer,
-        "R2018 text-frame default color"
+        Color::from_index(5),
+        "R2018 text-frame color"
     );
     assert_eq!(rt.value, "Framed", "R2018 text-frame value desynced");
 }
@@ -2379,8 +2389,8 @@ fn dwg_mtext_text_frame_r2004_not_stored() {
 fn dwg_mtext_text_frame_window_color_r2018() {
     // Frame (0x10) combined with the drawing-window background color bit
     // (0x02): the R2018 reference layout stores the fill payload (BD scale /
-    // CMC color / BL transparency) for this combination — only a frame alone
-    // (0x10) omits it. The ODA writer emits the payload for flags 0x12 and
+    // CMC color / BL transparency) for this combination in every maintenance
+    // version. The ODA writer emits the payload for flags 0x12 and
     // its reader expects it; omitting desyncs the R2018 block and the record
     // is rejected with "Object improperly read: <AcDbMText>".
     let mut mtext = MText::with_value("Framed window color", Vector3::new(30.0, 19.0, 0.0));
@@ -3485,12 +3495,17 @@ fn horizontal_constraint_parameter_survives_dwg_and_dxf_roundtrips() {
 #[test]
 fn vertex_action_param_survives_dwg_and_dxf_roundtrips() {
     use acadrust::objects::{
-        AssocSingleDependencyActionParam, AssocVertexActionParam, AssociativeData,
-        AssociativeObject, ObjectType,
+        AssocActionParam, AssocSingleDependencyActionParam, AssocVertexActionParam,
+        AssociativeData, AssociativeObject, ObjectType,
     };
 
     let data = AssociativeData::VertexActionParam(AssocVertexActionParam {
         single_dependency: AssocSingleDependencyActionParam {
+            // The document is R2018, whose action parameters start with 1.
+            action_param: AssocActionParam {
+                is_r2013: 1,
+                ..Default::default()
+            },
             dependency_class_version: 3,
             dependency: Handle::new(0x77),
             class_version: 2,

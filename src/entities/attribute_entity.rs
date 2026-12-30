@@ -336,6 +336,11 @@ pub(crate) fn single_line_text<'a>(
     if !multiline {
         return value.into();
     }
+    // An empty field supplied alongside matching embedded contents is an
+    // explicit fallback. Only synthesize one when it was absent or stale.
+    if single_line == Some("") && embedded.is_some_and(|m| m.value == value) {
+        return "".into();
+    }
     let contents = embedded.map_or(value, |mtext| mtext.value.as_str());
     let paragraphs = |text: &str| -> Vec<String> {
         crate::entities::mtext_format::parse_mtext(text, true)
@@ -366,9 +371,8 @@ pub(crate) fn single_line_text<'a>(
     }
 }
 
-/// The single-line placement of a multiline attribute whose own text part
-/// keeps the default one (left/baseline, no alignment point), as AutoCAD
-/// gives it from the embedded MTEXT: the attachment's column is the
+/// Recover the single-line placement when merging a pre-R2018 DWG attribute
+/// whose first line uses left/baseline. The MTEXT attachment's column is the
 /// horizontal alignment, its row the vertical one, and the MTEXT point the
 /// alignment point. A left one's insertion point is that point moved down
 /// by the text height (top), half of it (middle) or nothing (bottom); a
