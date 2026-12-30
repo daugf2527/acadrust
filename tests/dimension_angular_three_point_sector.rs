@@ -116,3 +116,38 @@ fn without_a_sector_to_pick_the_smaller_angle_is_kept() {
     let d = angle(0.0, 180.0, 270.0);
     assert!((d.measurement_radians() - TAU / 2.0).abs() < 1e-9);
 }
+
+#[test]
+fn oblique_collinear_rays_do_not_wrap_to_a_full_turn() {
+    for deg in [37.0, 123.4, 217.3, 311.7] {
+        for delta in [0.0, -1e-13, 1e-13] {
+            let mut d = DimensionAngular3Pt::new(
+                Vector3::ZERO,
+                at(deg, 10.0),
+                at(deg + delta, 25.0),
+            );
+            d.definition_point = at(deg + 180.0, 40.0);
+            let got = d.measurement_radians();
+            assert!(
+                got < 1e-6,
+                "collinear at {deg}+{delta}: expected ~0, got {} deg",
+                got.to_degrees()
+            );
+        }
+    }
+}
+
+#[test]
+fn arc_point_on_first_ray_does_not_flip_to_reflex() {
+    for (first, second) in [(37.0, 38.0), (37.0, 127.0), (217.3, 247.3)] {
+        let expected = second - first;
+        for delta in [0.0, -1e-13, 1e-13] {
+            let d = angle(first, second, first + delta);
+            assert!(
+                (d.measurement_degrees() - expected).abs() < 1e-9,
+                "{first}/{second} arc at {first}+{delta}: got {} deg, expected {expected}",
+                d.measurement_degrees()
+            );
+        }
+    }
+}

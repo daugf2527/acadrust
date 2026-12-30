@@ -674,14 +674,17 @@ fn selected_ray_sector_radians(
     }
     let angle = plane_angle(first_direction, second_direction, preferred_normal)?;
     let between = angle(second_direction);
-    if between <= 1.0e-12 {
+    if between <= 1.0e-12 || between >= std::f64::consts::TAU - 1.0e-12 {
         return None;
     }
-    Some(if angle(arc_direction) <= between {
-        between
-    } else {
-        std::f64::consts::TAU - between
-    })
+    let arc_angle = angle(arc_direction);
+    Some(
+        if arc_angle <= between || arc_angle >= std::f64::consts::TAU - 1.0e-12 {
+            between
+        } else {
+            std::f64::consts::TAU - between
+        },
+    )
 }
 
 fn selected_line_sector_radians(
