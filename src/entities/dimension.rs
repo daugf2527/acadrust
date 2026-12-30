@@ -554,15 +554,19 @@ impl DimensionAngular3Pt {
         }
     }
 
-    /// Get the angle measurement in radians
+    /// Get the angle measurement in radians: of the two sectors the rays
+    /// from the vertex through the first and second points make, the one
+    /// the arc point (`definition_point`) lies in, more than half a turn
+    /// when it lies outside the smaller one. The rays do not extend back
+    /// through the vertex as a two-line angle's lines do, so this is the
+    /// sector the dimension block draws its arc in.
     pub fn measurement_radians(&self) -> f64 {
         let first_direction = self.first_point - self.angle_vertex;
         let second_direction = self.second_point - self.angle_vertex;
-        selected_line_sector_radians(
-            self.angle_vertex,
+        selected_ray_sector_radians(
             first_direction,
             second_direction,
-            self.definition_point,
+            self.definition_point - self.angle_vertex,
             self.base.normal,
         )
         .unwrap_or_else(|| minor_angle_radians(first_direction, second_direction))
@@ -622,6 +626,64 @@ fn line_intersection(
         .then_some((first_point + second_point) * 0.5)
 }
 
+/// The angle of a direction from `first_direction`, counter-clockwise in
+/// `[0, 2π)` in the plane of the two directions: about `preferred_normal`
+/// when it is normal to both, else about their cross product.
+fn plane_angle(
+    first_direction: Vector3,
+    second_direction: Vector3,
+    preferred_normal: Vector3,
+) -> Option<impl Fn(Vector3) -> f64> {
+    let cross = first_direction.cross(&second_direction);
+    let preferred_scale =
+        preferred_normal.length() * first_direction.length().max(second_direction.length());
+    let preferred_is_normal = preferred_normal.length_squared() > f64::EPSILON
+        && preferred_normal.dot(&first_direction).abs() <= preferred_scale * 1.0e-9
+        && preferred_normal.dot(&second_direction).abs() <= preferred_scale * 1.0e-9;
+    let normal = if preferred_is_normal {
+        preferred_normal.normalize()
+    } else if cross.length_squared() > f64::EPSILON {
+        cross.normalize()
+    } else {
+        return None;
+    };
+    let axis_x = first_direction.normalize();
+    let axis_y = normal.cross(&axis_x).normalize();
+    Some(move |vector: Vector3| {
+        vector
+            .dot(&axis_y)
+            .atan2(vector.dot(&axis_x))
+            .rem_euclid(std::f64::consts::TAU)
+    })
+}
+
+/// Of the two sectors the rays along `first_direction` and
+/// `second_direction` make, the sweep of the one `arc_direction` lies in:
+/// more than half a turn when it lies outside the smaller one.
+fn selected_ray_sector_radians(
+    first_direction: Vector3,
+    second_direction: Vector3,
+    arc_direction: Vector3,
+    preferred_normal: Vector3,
+) -> Option<f64> {
+    if first_direction.length_squared() <= f64::EPSILON
+        || second_direction.length_squared() <= f64::EPSILON
+        || arc_direction.length_squared() <= f64::EPSILON
+    {
+        return None;
+    }
+    let angle = plane_angle(first_direction, second_direction, preferred_normal)?;
+    let between = angle(second_direction);
+    if between <= 1.0e-12 {
+        return None;
+    }
+    Some(if angle(arc_direction) <= between {
+        between
+    } else {
+        std::f64::consts::TAU - between
+    })
+}
+
 fn selected_line_sector_radians(
     vertex: Vector3,
     first_direction: Vector3,
@@ -639,27 +701,7 @@ fn selected_line_sector_radians(
         return None;
     }
 
-    let cross = first_direction.cross(&second_direction);
-    let preferred_scale =
-        preferred_normal.length() * first_direction.length().max(second_direction.length());
-    let preferred_is_normal = preferred_normal.length_squared() > f64::EPSILON
-        && preferred_normal.dot(&first_direction).abs() <= preferred_scale * 1.0e-9
-        && preferred_normal.dot(&second_direction).abs() <= preferred_scale * 1.0e-9;
-    let normal = if preferred_is_normal {
-        preferred_normal.normalize()
-    } else if cross.length_squared() > f64::EPSILON {
-        cross.normalize()
-    } else {
-        return None;
-    };
-    let axis_x = first_direction.normalize();
-    let axis_y = normal.cross(&axis_x).normalize();
-    let normalize_angle = |vector: Vector3| {
-        vector
-            .dot(&axis_y)
-            .atan2(vector.dot(&axis_x))
-            .rem_euclid(std::f64::consts::TAU)
-    };
+    let normalize_angle = plane_angle(first_direction, second_direction, preferred_normal)?;
     let first = normalize_angle(first_direction);
     let second = normalize_angle(second_direction);
     let selected = normalize_angle(arc_direction);
