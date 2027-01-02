@@ -833,9 +833,16 @@ fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_ver
                                 .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
                     });
                 if (boundaries.is_empty() && source.is_none())
-                    || boundaries
-                        .iter()
-                        .any(|handle| document.get_entity(*handle).is_none())
+                    || boundaries.iter().any(|handle| {
+                        document.get_entity(*handle).is_none()
+                            && !(same_version_dwg
+                                && document.folded_polyline_child_reactors(*handle).is_some_and(
+                                    |reactors| {
+                                        source.is_some_and(|links| links.missing.contains(handle))
+                                            || reactors.contains(&hatch.common.handle)
+                                    },
+                                ))
+                    })
                 {
                     invalid_hatches.push(hatch.common.handle);
                     continue;

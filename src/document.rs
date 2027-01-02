@@ -5379,6 +5379,28 @@ impl CadDocument {
         }
     }
 
+    /// Reactors on a folded `Polyline2D` child (`OBJ_VERTEX_2D` or `OBJ_SEQEND`)
+    /// when it still belongs to its recorded parent polyline. Returns `None` if
+    /// `handle` is not a live folded child.
+    pub(crate) fn folded_polyline_child_reactors(&self, handle: Handle) -> Option<&[Handle]> {
+        use crate::io::dwg::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+        let child = self.folded_records.get(&handle)?;
+        let Some(EntityType::Polyline2D(owner)) = self.get_entity(child.owner) else {
+            return None;
+        };
+        let slot = match child.kind {
+            OBJ_SEQEND if owner.seqend_handle == Some(handle) => owner.seqend_data.as_deref(),
+            OBJ_VERTEX_2D => owner
+                .vertices
+                .iter()
+                .find(|v| v.handle == handle)?
+                .subentity
+                .as_deref(),
+            _ => return None,
+        };
+        Some(slot.map_or(&[], |d| d.reactors.as_slice()))
+    }
+
     /// Whether `object` is the DIMASSOC of a dimension that is no longer in
     /// the drawing (erased). Such an association points at nothing a reader
     /// can resolve, so the writers leave it out. One naming no dimension at
